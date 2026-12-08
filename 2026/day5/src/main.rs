@@ -1,14 +1,16 @@
 use anyhow::{Error, Result, anyhow};
 use clap::Parser;
-use itertools::Itertools;
+use itertools::{Itertools, repeat_n};
 use regex::{Regex, RegexSet};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::io::Read;
 use std::path::PathBuf;
-use std::sync::LazyLock;
+use std::sync::{LazyLock, RwLock};
+use std::time::Instant;
 
-// Considering just the buttons on the Elves' fancy microwave, what is the sum of every number reachable in at most three button presses?
+// Considering just the buttons on the Elves' fancy microwave,
+// what is the sum of every number reachable in at most three button presses?
 
 #[derive(Parser, Debug)]
 #[command(version, about, long_about = None)]
@@ -20,22 +22,28 @@ fn main() -> Result<(), Error> {
     let args = Args::parse();
     let lines = get_data(&args)?;
 
-    let mut nums = HashSet::new();
+    let start = Instant::now();
     for line in lines.trim().split("\n") {
         let commands = get_commands(line);
-        for perm in commands
-            .into_iter()
-            .array_combinations_with_replacement::<3>()
-        {
-            let val = process_commands(&perm.to_vec())?;
-            println!("val for {:?} is {:?}", perm, val);
-            nums.insert(val);
-        }
+        let set = possible_outputs(commands, 5)?;
+        let sum: i64 = set.iter().sum();
+        println!("count {} in {:?}", sum, start.elapsed());
     }
 
-    let total: i64 = nums.iter().sum();
-    println!("count = {}", total);
     Ok(())
+}
+
+fn possible_outputs(commands: Vec<&str>, p: usize) -> Result<HashSet<i64>, Error> {
+    let mut nums = HashSet::new();
+    // TODO this is too inefficient, have to do a tree search
+    for perm in repeat_n(commands, p).multi_cartesian_product() {
+        if let Ok(val) = process_commands(&perm) {
+            if val > 0 {
+                nums.insert(val);
+            }
+        }
+    }
+    return Ok(nums);
 }
 
 fn get_data(args: &Args) -> Result<String, Error> {
@@ -54,12 +62,34 @@ fn get_commands(line: &str) -> Vec<&str> {
         .collect();
 }
 
-fn process_commands(commands: &Vec<&str>) -> Result<i64> {
-    let mut i = 0;
-    for command in commands {
-        i = process_command(command, &i)?;
+static CACHE: LazyLock<RwLock<HashMap<String, i64>>> =
+    LazyLock::new(|| RwLock::new(HashMap::new()));
+
+fn process_commands(commands: &[&str]) -> Result<i64, Error> {
+    let Some((tail, head)) = commands.split_last() else {
+        // empty
+        return Ok(0);
+    };
+    let key = make_key(&commands);
+    if let Some(value) = CACHE.read().unwrap().get(&key) {
+        // println!("cache hit {}", key);
+        return Ok(value.to_owned());
     }
-    return Ok(i);
+    let head_total = process_commands(head)?;
+    if head_total == -1 {
+        return Err(anyhow!("invalid head"));
+    }
+    let mut result = process_command(tail, &head_total)?;
+    // if value is more than four digits at any point, bail
+    if result > 9999 {
+        result = -1
+    }
+    CACHE.write().unwrap().insert(key, result);
+    return Ok(result);
+}
+
+fn make_key(cmds: &[&str]) -> String {
+    return cmds.iter().join(",");
 }
 
 const PATTERNS: &[&str] = &[
