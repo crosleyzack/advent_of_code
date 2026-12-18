@@ -1,0 +1,17 @@
+{
+  "name": "advent-of-code-2026",
+  "image": "mcr.microsoft.com/devcontainers/rust:1-bookworm",
+  "workspaceFolder": "/workspaces/${localWorkspaceFolderBasename}/2026",
+  "mounts": [
+    "source=aoc-cargo-registry,target=/usr/local/cargo/registry,type=volume"
+  ],
+  "postCreateCommand": "sudo chown -R vscode:rustlang /usr/local/cargo/registry && rustup update stable && rustc --version && cargo --version",
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "rust-lang.rust-analyzer",
+        "tamasfe.even-better-toml"
+      ]
+    }
+  }
+}
