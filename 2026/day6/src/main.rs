@@ -5,7 +5,7 @@ use std::convert::TryInto;
 use std::fs::File;
 use std::io::Read;
 use std::path::PathBuf;
-use std::sync::{LazyLock, RwLock};
+use std::sync::LazyLock;
 
 // Considering just the buttons on the Elves' fancy microwave,
 // what is the sum of every number reachable in at most three button presses?
@@ -25,20 +25,30 @@ static LOC_MAP: LazyLock<HashMap<i32, [i32; 2]>> =
 fn main() -> Result<(), Error> {
     let args = Args::parse();
     let graph = to_graph(&get_data(&args)?)?;
-    let corners = get_corners(&graph);
-    let dists = dists_from(&graph, &corners)?;
+    let corners = get_corners_nums(&graph);
+    let mut dists = dists_from(&graph, &corners)?;
     let center = get_center(&graph, &corners, &dists)?;
 
     println!("center = {}", center);
 
+    // add distances from known base locations to dists map
     let bases = LOC_MAP.keys().copied().collect::<Vec<_>>();
     let base_dists = dists_from(&graph, &bases)?;
-    let grid = to_grid(&graph, &bases, &base_dists);
+    dists.extend(base_dists);
+
+    // locate corners
+    // let corner_coords = get_corner_coords(&graph)?;
+    // println!("corner coords = {:?}", corner_coords);
+    // let bases = locate_bases(&dists, &corners)?;
+    // println!("bases = {:?}", bases);
+    let grid = to_grid(&graph, &dists, &LOC_MAP)?;
+
+    println!("loc of  {} is {:?}", 2026, grid.get(&2026));
 
     Ok(())
 }
 
-fn get_corners(graph: &HashMap<i32, Vec<i32>>) -> [i32; 4] {
+fn get_corners_nums(graph: &HashMap<i32, Vec<i32>>) -> [i32; 4] {
     return graph
         .iter()
         .filter(|(_, values)| values.len() == 2)
@@ -48,6 +58,16 @@ fn get_corners(graph: &HashMap<i32, Vec<i32>>) -> [i32; 4] {
         .expect("expected exactly four corners");
 }
 
+// fn get_corner_coords(graph: &HashMap<i32, Vec<i32>>) -> Result<HashSet<[i32; 2]>, Error> {
+//     let len = i32::try_from(graph.len().isqrt())?;
+//     Ok(HashSet::from([
+//         [0, 0],
+//         [0, len - 1],
+//         [len - 1, 0],
+//         [len - 1, len - 1],
+//     ]))
+// }
+//
 fn dists_from(
     graph: &HashMap<i32, Vec<i32>>,
     locs: &[i32],
@@ -100,37 +120,110 @@ fn bfs(graph: &HashMap<i32, Vec<i32>>, start: i32) -> Result<HashMap<i32, i32>, 
     Ok(res)
 }
 
+// NOTE: this is painfully slow, bad
 fn to_grid(
     graph: &HashMap<i32, Vec<i32>>,
-    bases: &[i32],
     dists: &HashMap<i32, HashMap<i32, i32>>,
+    bases: &HashMap<i32, [i32; 2]>,
 ) -> Result<HashMap<i32, [i32; 2]>, Error> {
-    let mut res = LOC_MAP.clone();
-    for (loc, _) in graph {
-        if res.contains_key(&loc) {
-            continue;
+    let mut positions = bases.clone();
+    let mut used_coords: HashSet<[i32; 2]> = bases.values().copied().collect();
+    loop {
+        let mut progress = false;
+        for (node, neighbors) in graph {
+            if positions.contains_key(node) {
+                continue;
+            }
+            // for any neighbors of n which have a known location in positions, append
+            // all its neighbors as candidates
+            let Some(cands) = neighbors
+                .iter()
+                .filter_map(|node| positions.get(node))
+                .map(|&[x, y]| HashSet::from([[x + 1, y], [x - 1, y], [x, y + 1], [x, y - 1]]))
+                .reduce(|acc, set| &acc & &set)
+            else {
+                // no neighbors, skip this one for now
+                continue;
+            };
+            // filter to distances which map dists
+            let cands: Vec<[i32; 2]> = cands
+                .into_iter()
+                .filter(|coord| !used_coords.contains(coord))
+                .filter(|coord| {
+                    LOC_MAP.iter().all(|(other, pt)| {
+                        (coord[0] - pt[0]).abs() + (coord[1] - pt[1]).abs() == dists[other][node]
+                    })
+                })
+                .collect();
+            // if there is a single possible candidate, add to positions
+            if let [c] = cands[..] {
+                positions.insert(*node, c);
+                used_coords.insert(c);
+                progress = true;
+            }
         }
-        for base in bases {
-            // get the points at distance set for each base
-            // intersect to get the one point in common
-            // add to res
+        if !progress {
+            break;
         }
     }
-    return Ok(res);
+
+    return Ok(positions);
 }
 
-fn points_at_distance(loc: [i32; 2], dist: i32) -> HashSet<[i32; 2]> {
-    let mut ret: HashSet<[i32; 2]> = HashSet::new();
-    for i in 0..=dist {
-        let remainder = dist - i;
-        // add / remove i from first, dist-i from second
-        ret.insert([loc[0] + i, loc[1] + remainder]);
-        ret.insert([loc[0] - i, loc[1] + remainder]);
-        ret.insert([loc[0] + i, loc[1] - remainder]);
-        ret.insert([loc[0] - i, loc[1] - remainder]);
-    }
-    return ret;
-}
+// // get the LOC_MAP with corners appended
+// fn locate_bases(
+//     dists: &HashMap<i32, HashMap<i32, i32>>,
+//     corners: &[i32; 4],
+// ) -> Result<HashMap<i32, [i32; 2]>, Error> {
+//     let res = LOC_MAP.clone();
+//     for corner in corners {
+//         println!("corner = {:?}", corner);
+//         let candidates = possible_locs(&res, dists, corner)?;
+//         println!("candidates = {:?}", candidates);
+//         // let [loc] = candidates
+//         //     .intersection(corner_coords)
+//         //     .collect::<Vec<_>>()
+//         //     .try_into()
+//         //     .expect("should be only one valid location for each corner");
+//         // println!("loc = {:?}", loc);
+//         // res.insert(*corner, *loc);
+//     }
+//     Ok(res)
+// }
+//
+// // get possible locations for a point given the distance
+// fn possible_locs(
+//     known_locs: &HashMap<i32, [i32; 2]>,
+//     dists: &HashMap<i32, HashMap<i32, i32>>,
+//     loc: &i32,
+// ) -> Result<HashSet<[i32; 2]>, Error> {
+//     let mut res: HashSet<[i32; 2]> = HashSet::new();
+//     // handle case for known locations
+//     if known_locs.contains_key(&loc) {
+//         res.insert(known_locs[loc]);
+//         return Ok(res);
+//     }
+//     // get the points at distance set for each base
+//     let cands = known_locs
+//         .iter()
+//         .map(|(base, &coord)| points_at_distance(coord, dists[base][loc]))
+//         .reduce(|acc, ring| &acc & &ring)
+//         .unwrap_or_default();
+//     Ok(cands)
+// }
+//
+// fn points_at_distance(loc: [i32; 2], dist: i32) -> HashSet<[i32; 2]> {
+//     let mut ret: HashSet<[i32; 2]> = HashSet::new();
+//     for i in 0..=dist {
+//         let remainder = dist - i;
+//         // add / remove i from first, dist-i from second
+//         ret.insert([loc[0] + i, loc[1] + remainder]);
+//         ret.insert([loc[0] - i, loc[1] + remainder]);
+//         ret.insert([loc[0] + i, loc[1] - remainder]);
+//         ret.insert([loc[0] - i, loc[1] - remainder]);
+//     }
+//     return ret;
+// }
 
 fn to_graph(lines: &str) -> Result<HashMap<i32, Vec<i32>>, Error> {
     let mut map: HashMap<i32, Vec<i32>> = HashMap::new();
